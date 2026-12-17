@@ -104,6 +104,8 @@ body{
 .chip-btn.s{font-size:12.5px;padding:6px 10px;border-radius:9px}
 .chip-btn.emerg{border-style:dashed;border-color:#d3c9ee;color:#6f5aa8}
 .chip-btn.emerg.on{background:#7d6bb5;border-color:#7d6bb5;color:#fff;border-style:solid}
+.chip-btn.cloth{border-style:dashed;border-color:#f0cdb8;color:#a2592e}
+.chip-btn.cloth.on{background:#b5704f;border-color:#b5704f;color:#fff;border-style:solid}
 input.txt,select.txt{
   width:100%;border:1px solid var(--line);border-radius:11px;padding:12px 12px;font:inherit;font-size:15px;
   background:#fff;color:var(--ink);outline:0;min-height:46px;
@@ -312,14 +314,19 @@ POOLS.forEach(function(p){ POOL_MAP[p.id] = p; });
 /* 应急/代付：照样记，但不计入生活费（不占池、不进储蓄率） */
 var OUTSIDE = { id:"outside", name:"应急", hex:"#7d6bb5", tip:"爸妈补 / 报销，不计入生活费" };
 POOL_MAP.outside = OUTSIDE;
-var ALL_POOLS = POOLS.concat([OUTSIDE]);
+/* 衣服：爸妈给的钱，和应急一样不进生活费 */
+var CLOTHES = { id:"clothes", name:"衣服", hex:"#b5704f", tip:"爸妈给的钱，不计入生活费" };
+POOL_MAP.clothes = CLOTHES;
+var ALL_POOLS = POOLS.concat([OUTSIDE, CLOTHES]);
+function isExternal(pool){ return pool === "outside" || pool === "clothes"; }
 
 var SUBS = {
   fixed:  ["房租水电","通讯","订阅","学费","其他"],
   living: ["吃饭","零食","日用","交通","医疗","洗护","其他"],
   growth: ["书","课程","设备","文具","Token","其他"],
   flex:   ["娱乐","社交","网购","奶茶咖啡","其他"],
-  outside:["医疗","牙科","药品","其他"]
+  outside:["医疗","牙科","药品","其他"],
+  clothes:["上衣","裤子","鞋袜","外套","帽子","其他"]
 };
 
 function defaultSettings(){
@@ -492,9 +499,9 @@ function spreadWord(sp){
 
 function periodStats(){
   var r = periodRange(curPeriod, num(state.settings.startDay, 1));
-  var txs = [], byPool = {}, bySub = {}, byOutSub = {};
+  var txs = [], byPool = {}, bySub = {}, byOutSub = {}, byClothesSub = {};
   POOLS.forEach(function(p){ byPool[p.id] = 0; });
-  var total = 0, cash = 0, outside = 0, outsideCount = 0;
+  var total = 0, cash = 0, outside = 0, outsideCount = 0, clothes = 0, clothesCount = 0;
   var pmi = monthIndex(r.start);
 
   for (var i = 0; i < state.tx.length; i++){
@@ -509,6 +516,15 @@ function periodStats(){
       if (inPeriod){
         outside += a; outsideCount++; cash += a;
         byOutSub[t.sub] = (byOutSub[t.sub] || 0) + a;
+        txs.push(t);
+      }
+      continue;
+    }
+
+    if (t.pool === "clothes"){
+      if (inPeriod){
+        clothes += a; clothesCount++; cash += a;
+        byClothesSub[t.sub] = (byClothesSub[t.sub] || 0) + a;
         txs.push(t);
       }
       continue;
@@ -537,8 +553,9 @@ function periodStats(){
   }
 
   txs.sort(function(a, b){ return parseTs(b.ts) - parseTs(a.ts); });
-  return { range:r, txs:txs, byPool:byPool, bySub:bySub, byOutSub:byOutSub,
-           total:total, cash:cash, outside:outside, outsideCount:outsideCount };
+  return { range:r, txs:txs, byPool:byPool, bySub:bySub, byOutSub:byOutSub, byClothesSub:byClothesSub,
+           total:total, cash:cash, outside:outside, outsideCount:outsideCount,
+           clothes:clothes, clothesCount:clothesCount };
 }
 
 function weekRange(now){
@@ -561,8 +578,28 @@ function sumBetween(txs, from, to){
 
 /* ============================ 自动分类 ============================ */
 
+/* 衣服关键词：一出现就主动划到「衣服」（在通用平台词之前匹配） */
+var CLOTHES_RULES = [
+  ["衣服","上衣"],["衣物","上衣"],["服装","上衣"],["上衣","上衣"],
+  ["裤子","裤子"],["裙子","裤子"],["短裤","裤子"],
+  ["鞋","鞋袜"],["拖鞋","鞋袜"],["袜子","鞋袜"],
+  ["外套","外套"],["卫衣","外套"],["羽绒服","外套"],["帽子","帽子"]
+];
+function clothesSub(text){
+  var s = String(text || "").toLowerCase().replace(/\s+/g, "");
+  for (var i = 0; i < CLOTHES_RULES.length; i++){
+    if (s.indexOf(CLOTHES_RULES[i][0]) >= 0) return CLOTHES_RULES[i][1];
+  }
+  return null;
+}
+
 /* 顺序即优先级：越具体越靠前 */
 var KEYWORDS = [
+  ["洗衣","living","洗护"],
+  ["衣服","clothes","上衣"],["衣物","clothes","上衣"],["服装","clothes","上衣"],["上衣","clothes","上衣"],
+  ["裤子","clothes","裤子"],["裙子","clothes","裤子"],["短裤","clothes","裤子"],
+  ["鞋","clothes","鞋袜"],["拖鞋","clothes","鞋袜"],["袜子","clothes","鞋袜"],
+  ["外套","clothes","外套"],["卫衣","clothes","外套"],["羽绒服","clothes","外套"],["帽子","clothes","帽子"],
   ["深度求索","growth","Token"],["deepseek","growth","Token"],["openai","growth","Token"],
   ["api服务","growth","Token"],["api充值","growth","Token"],["token","growth","Token"],
   ["订阅","fixed","订阅"],["包月","fixed","订阅"],["连续包月","fixed","订阅"],
@@ -605,7 +642,8 @@ var KEYWORDS = [
   ["演唱会","flex","娱乐"],["健身","flex","娱乐"],["旅游","flex","娱乐"],["酒店","flex","娱乐"],
   ["门票","flex","娱乐"],["奶茶","flex","奶茶咖啡"],["咖啡","flex","奶茶咖啡"],
   ["星巴克","flex","奶茶咖啡"],["瑞幸","flex","奶茶咖啡"],["蜜雪","flex","奶茶咖啡"],
-  ["零食","flex","奶茶咖啡"],["淘宝","flex","网购"],["天猫","flex","网购"],["京东","flex","网购"],
+  ["零食","flex","奶茶咖啡"],
+  ["淘宝","flex","网购"],["天猫","flex","网购"],["京东","flex","网购"],
   ["拼多多","flex","网购"],["闲鱼","flex","网购"],["抖音","flex","网购"],["直播","flex","网购"],
   ["小红书","flex","网购"],["聚餐","flex","社交"],["礼物","flex","社交"],["红包","flex","社交"],
   ["请客","flex","社交"],["生日","flex","社交"]
@@ -758,10 +796,10 @@ function dailyPlan(){
     var t = state.tx[i];
     var d = parseTs(t.ts);
     if (!d) continue;
-    if (t.pool !== "outside"){
+    if (!isExternal(t.pool)){
       if (!lastDay || d > lastDay) lastDay = d;
     }
-    if (t.pool === "outside") continue;
+    if (isExternal(t.pool)) continue;
     var a = num(t.amount);
     var sp = num(t.spread);
     var v = sp > 1 ? a / sp : a;
@@ -828,7 +866,7 @@ function mealsWeek(offset){
   }
   for (var j = 0; j < state.tx.length; j++){
     var t = state.tx[j];
-    if (t.pool === "outside" || t.sub !== "吃饭") continue;
+    if (isExternal(t.pool) || t.sub !== "吃饭") continue;
     var d = parseTs(t.ts);
     if (!d) continue;
     var a = num(t.amount);
@@ -945,6 +983,20 @@ function renderDash(){  var st = periodStats();
     h += '</div>';
   }
 
+  // 衣服：爸妈给的钱，单独看，不进预算
+  if (st.clothes > 0){
+    var clKeys = Object.keys(st.byClothesSub).sort(function(a, b){ return st.byClothesSub[b] - st.byClothesSub[a]; });
+    h += '<div class="card">';
+    h += '<h3>衣服 · 爸妈给的钱</h3>';
+    h += '<div class="rows">';
+    clKeys.forEach(function(k){
+      h += '<div class="kv"><span>' + esc(k) + '</span><b>' + money0(st.byClothesSub[k]) + '</b></div>';
+    });
+    h += '</div>';
+    h += '<div class="foot hint" style="margin-top:8px">本期 ' + st.clothesCount + ' 笔，共 ' + money0(st.clothes) + '。不计入生活费，不影响日均和四池。</div>';
+    h += '</div>';
+  }
+
   // 订阅清单 · 与固定盘预算对比
   if (state.subs.length){
     var sm = subsMonthly();
@@ -963,7 +1015,7 @@ function renderDash(){  var st = periodStats();
     var pmi0 = monthIndex(st.range.start);
     state.tx.forEach(function(t){
       var sp = num(t.spread);
-      if (sp > 1 && t.pool !== "outside"){
+      if (sp > 1 && !isExternal(t.pool)){
         var d0 = parseTs(t.ts);
         if (!d0) return;
         var covered = pmi0 - monthIndex(d0);
@@ -1244,6 +1296,10 @@ function entryHintHtml(){
     return '<b>应急</b>是给你自己看的账：这钱由爸妈补或报销，不占任何池、不进储蓄率，不会让「已花」变多，也不会让哪个池超支。<br>' +
            '子类选 <b>医疗 / 牙科 / 药品</b>，月底能看出一年在看病上花了多少。';
   }
+  if (entryPool === "clothes"){
+    return '<b>衣服</b>是爸妈给的钱：不占任何池、不进储蓄率，不会让「已花」变多，也不会让哪个池超支。<br>' +
+           '子类选 <b>上衣 / 裤子 / 鞋袜 / 外套 / 帽子</b>，月底能看出买了多少衣服。';
+  }
   return '本期还可花 <b>' + money0(left) + '</b>；生存盘剩 <b>' + money0(budgetOf("living") - (st.byPool.living || 0)) + '</b>。<br>' +
          '单笔超过 <b>' + money0(state.settings.coolThreshold) + '</b> 的非必需品，先按「放进待定」，' + Math.round(num(state.settings.coolDays, 2) * 24) + ' 小时后再决定。';
 }
@@ -1270,8 +1326,9 @@ function renderEntry(){
   h += '<div class="amountRow"><span class="cur">¥</span><input id="eAmount" inputmode="decimal" placeholder="0.00" autocomplete="off"></div>';
   h += '<div class="label">这笔钱属于哪个池</div><div class="chips" id="ePools">';
   ALL_POOLS.forEach(function(p){
-    var cls = "chip-btn" + (entryPool === p.id ? " on" : "") + (p.id === "outside" ? " emerg" : "");
-    h += '<button class="' + cls + '" data-pool="' + p.id + '">' + (p.id === "outside" ? "应急" : p.name) + '</button>';
+    var extra = p.id === "outside" ? " emerg" : (p.id === "clothes" ? " cloth" : "");
+    var cls = "chip-btn" + (entryPool === p.id ? " on" : "") + extra;
+    h += '<button class="' + cls + '" data-pool="' + p.id + '">' + p.name + '</button>';
   });
   h += '</div>';
   h += '<div class="label">子类</div><div class="chips" id="eSubs"></div>';
@@ -1436,8 +1493,9 @@ function openEdit(id){
   h += '<div class="amountRow"><span class="cur">¥</span><input id="edAmount" inputmode="decimal" value="' + num(t.amount).toFixed(2) + '"></div>';
   h += '<div class="label">属于哪个池</div><div class="chips" id="edPools">';
   ALL_POOLS.forEach(function(p){
-    var cls = "chip-btn" + (p.id === "outside" ? " emerg" : "");
-    h += '<button class="' + cls + '" data-epool="' + p.id + '">' + (p.id === "outside" ? "应急" : p.name) + '</button>';
+    var extra = p.id === "outside" ? " emerg" : (p.id === "clothes" ? " cloth" : "");
+    var cls = "chip-btn" + extra;
+    h += '<button class="' + cls + '" data-epool="' + p.id + '">' + p.name + '</button>';
   });
   h += '</div>';
   h += '<div class="label">子类</div><div class="chips" id="edSubs"></div>';
@@ -1914,7 +1972,7 @@ function renderImport(notes){
 function poolOptions(sel){
   var h = "";
   ALL_POOLS.forEach(function(p){
-    var label = p.id === "outside" ? "应急（不计入）" : p.name;
+    var label = p.id === "outside" ? "应急（不计入）" : (p.id === "clothes" ? "衣服（不计入）" : p.name);
     h += '<option value="' + p.id + '"' + (p.id === sel ? " selected" : "") + '>' + label + '</option>';
   });
   return h;
@@ -1996,20 +2054,23 @@ function renderList(){
     h += '<button class="chip-btn s' + (listFilter === p.id ? " on" : "") + '" data-filter="' + p.id + '">' + p.name + '</button>';
   });
   h += '<button class="chip-btn s emerg' + (listFilter === "outside" ? " on" : "") + '" data-filter="outside">应急</button>';
+  h += '<button class="chip-btn s cloth' + (listFilter === "clothes" ? " on" : "") + '" data-filter="clothes">衣服</button>';
   h += '</div></div>';
 
   h += '<div class="hint" style="margin:-4px 4px 10px">点任意一笔，可以改分类、金额、备注和日期。</div>';
 
   var list = st.txs.filter(function(t){ return listFilter === "all" || t.pool === listFilter; });
-  var sumIn = 0, sumOut = 0;
+  var sumIn = 0, sumOut = 0, sumCloth = 0;
   list.forEach(function(t){
     if (t.pool === "outside") sumOut += num(t.amount);
+    else if (t.pool === "clothes") sumCloth += num(t.amount);
     else sumIn += num(t.amount);
   });
   var title = listFilter === "all" ? "全部记录" : (POOL_MAP[listFilter] ? POOL_MAP[listFilter].name : "");
   var sumText;
   if (listFilter === "outside") sumText = money0(sumOut);
-  else sumText = money0(sumIn) + (sumOut > 0 ? " ｜ 应急 " + money0(sumOut) : "");
+  else if (listFilter === "clothes") sumText = money0(sumCloth);
+  else sumText = money0(sumIn) + (sumOut > 0 ? " ｜ 应急 " + money0(sumOut) : "") + (sumCloth > 0 ? " ｜ 衣服 " + money0(sumCloth) : "");
 
   h += '<div class="card"><h3>' + title + ' · ' + list.length + ' 笔 · ' + sumText + '</h3>';
   if (!list.length){
@@ -2801,10 +2862,31 @@ function storageOk(){
   } catch(e){ return false; }
 }
 
+/* 一次性迁移：历史记录里命中衣服关键词的，划到「衣服」类别 */
+function migrateClothes(){
+  if (!state.meta) state.meta = {};
+  if (state.meta.clothesMigrated) return 0;
+  var changed = 0;
+  for (var i = 0; i < state.tx.length; i++){
+    var t = state.tx[i];
+    if (!t || isExternal(t.pool)) continue;
+    var sub = clothesSub(String(t.party || "") + " " + String(t.note || ""));
+    if (sub){
+      t.pool = "clothes";
+      t.sub = sub;
+      changed++;
+    }
+  }
+  state.meta.clothesMigrated = true;
+  saveState();
+  return changed;
+}
+
 function init(){
   var sd = num(state.settings.startDay, 1);
   curPeriod = periodStartOf(new Date(), sd);
   entryPool = "living"; entrySub = (SUBS.living || ["其他"])[0];
+  migrateClothes();
   bindGlobal();
   showTab("dash");
   refresh();
