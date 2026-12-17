@@ -326,7 +326,7 @@ var SUBS = {
   growth: ["书","课程","设备","文具","Token","其他"],
   flex:   ["娱乐","社交","网购","奶茶咖啡","其他"],
   outside:["医疗","牙科","药品","其他"],
-  clothes:["上衣","裤子","鞋袜","外套","帽子","其他"]
+  clothes:["衣服"]
 };
 
 function defaultSettings(){
@@ -578,17 +578,12 @@ function sumBetween(txs, from, to){
 
 /* ============================ 自动分类 ============================ */
 
-/* 衣服关键词：一出现就主动划到「衣服」（在通用平台词之前匹配） */
-var CLOTHES_RULES = [
-  ["衣服","上衣"],["衣物","上衣"],["服装","上衣"],["上衣","上衣"],
-  ["裤子","裤子"],["裙子","裤子"],["短裤","裤子"],
-  ["鞋","鞋袜"],["拖鞋","鞋袜"],["袜子","鞋袜"],
-  ["外套","外套"],["卫衣","外套"],["羽绒服","外套"],["帽子","帽子"]
-];
+/* 衣服关键词：一出现就主动划到「衣服」，不再细分 */
+var CLOTHES_RULES = ["衣服","衣物","服装","上衣","裤子","裙子","短裤","鞋","拖鞋","袜子","外套","卫衣","羽绒服","帽子"];
 function clothesSub(text){
   var s = String(text || "").toLowerCase().replace(/\s+/g, "");
   for (var i = 0; i < CLOTHES_RULES.length; i++){
-    if (s.indexOf(CLOTHES_RULES[i][0]) >= 0) return CLOTHES_RULES[i][1];
+    if (s.indexOf(CLOTHES_RULES[i]) >= 0) return "衣服";
   }
   return null;
 }
@@ -596,10 +591,10 @@ function clothesSub(text){
 /* 顺序即优先级：越具体越靠前 */
 var KEYWORDS = [
   ["洗衣","living","洗护"],
-  ["衣服","clothes","上衣"],["衣物","clothes","上衣"],["服装","clothes","上衣"],["上衣","clothes","上衣"],
-  ["裤子","clothes","裤子"],["裙子","clothes","裤子"],["短裤","clothes","裤子"],
-  ["鞋","clothes","鞋袜"],["拖鞋","clothes","鞋袜"],["袜子","clothes","鞋袜"],
-  ["外套","clothes","外套"],["卫衣","clothes","外套"],["羽绒服","clothes","外套"],["帽子","clothes","帽子"],
+  ["衣服","clothes","衣服"],["衣物","clothes","衣服"],["服装","clothes","衣服"],["上衣","clothes","衣服"],
+  ["裤子","clothes","衣服"],["裙子","clothes","衣服"],["短裤","clothes","衣服"],
+  ["鞋","clothes","衣服"],["拖鞋","clothes","衣服"],["袜子","clothes","衣服"],
+  ["外套","clothes","衣服"],["卫衣","clothes","衣服"],["羽绒服","clothes","衣服"],["帽子","clothes","衣服"],
   ["深度求索","growth","Token"],["deepseek","growth","Token"],["openai","growth","Token"],
   ["api服务","growth","Token"],["api充值","growth","Token"],["token","growth","Token"],
   ["订阅","fixed","订阅"],["包月","fixed","订阅"],["连续包月","fixed","订阅"],
@@ -1298,7 +1293,7 @@ function entryHintHtml(){
   }
   if (entryPool === "clothes"){
     return '<b>衣服</b>是爸妈给的钱：不占任何池、不进储蓄率，不会让「已花」变多，也不会让哪个池超支。<br>' +
-           '子类选 <b>上衣 / 裤子 / 鞋袜 / 外套 / 帽子</b>，月底能看出买了多少衣服。';
+           '只记一类「衣服」，月底能看出买了多少。';
   }
   return '本期还可花 <b>' + money0(left) + '</b>；生存盘剩 <b>' + money0(budgetOf("living") - (st.byPool.living || 0)) + '</b>。<br>' +
          '单笔超过 <b>' + money0(state.settings.coolThreshold) + '</b> 的非必需品，先按「放进待定」，' + Math.round(num(state.settings.coolDays, 2) * 24) + ' 小时后再决定。';
@@ -2882,11 +2877,29 @@ function migrateClothes(){
   return changed;
 }
 
+/* 衣服子类合并：旧版本分过上衣/裤子等子类，统一并成「衣服」 */
+function normalizeClothesSubs(){
+  if (!state.meta) state.meta = {};
+  if (state.meta.clothesSubMerged) return 0;
+  var changed = 0;
+  for (var i = 0; i < state.tx.length; i++){
+    var t = state.tx[i];
+    if (t && t.pool === "clothes" && t.sub !== "衣服"){
+      t.sub = "衣服";
+      changed++;
+    }
+  }
+  state.meta.clothesSubMerged = true;
+  saveState();
+  return changed;
+}
+
 function init(){
   var sd = num(state.settings.startDay, 1);
   curPeriod = periodStartOf(new Date(), sd);
   entryPool = "living"; entrySub = (SUBS.living || ["其他"])[0];
   migrateClothes();
+  normalizeClothesSubs();
   bindGlobal();
   showTab("dash");
   refresh();
