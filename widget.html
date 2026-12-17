@@ -114,7 +114,7 @@ function render(){
     var sp = num(t.spread);
     var inPeriod = d >= start && d < end;
 
-    if (t.pool === "outside"){ continue; }
+    if (t.pool === "outside" || t.pool === "clothes"){ continue; }
 
     if (sp > 1){
       if (inPeriod) cash += a;
